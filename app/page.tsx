@@ -1,101 +1,132 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
+import { isSupabaseConfigured } from '@/lib/supabase';
 
 export default function LoginPage() {
-  const [selectedMode, setSelectedMode] = useState<'employee' | 'manager'>('employee');
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState('');
-  const { login } = useAuth();
+  const { signIn, user, loading } = useAuth();
   const router = useRouter();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!loading && user) {
+      router.replace('/dashboard');
+    }
+  }, [user, loading, router]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSubmitting(true);
 
-    if (login(selectedMode, pin)) {
-      router.push(selectedMode === 'manager' ? '/alerts' : '/count');
+    const { error: authError } = await signIn(email, password);
+
+    if (authError) {
+      setError(authError);
+      setSubmitting(false);
     } else {
-      setError('Invalid PIN');
-      setPin('');
+      router.replace('/dashboard');
     }
   };
 
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-950">
+        <div className="spinner w-8 h-8" />
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-amber-50 via-white to-orange-50 p-4">
-      <div className="w-full max-w-md">
+    <div className="min-h-screen flex items-center justify-center bg-gray-950 p-4">
+      <div className="w-full max-w-sm">
+        {/* Brand */}
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-amber-600 mb-2">🧋</h1>
-          <h2 className="text-3xl font-bold text-slate-900 mb-2">Inventory Check</h2>
-          <p className="text-slate-600">Restaurant inventory management</p>
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-amber-500/10 rounded-2xl mb-4">
+            <span className="text-3xl">🧋</span>
+          </div>
+          <h1 className="text-2xl font-bold text-gray-100">Inventory</h1>
+          <p className="text-sm text-gray-500 mt-1">F&B management, simplified</p>
         </div>
 
-        <div className="card">
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-3">
-                Select Role
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedMode('employee')}
-                  className={`p-4 rounded-lg border-2 transition-all ${
-                    selectedMode === 'employee'
-                      ? 'border-amber-500 bg-amber-50 text-amber-900'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="text-2xl mb-1">👤</div>
-                  <div className="font-medium">Employee</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedMode('manager')}
-                  className={`p-4 rounded-lg border-2 transition-all ${
-                    selectedMode === 'manager'
-                      ? 'border-amber-500 bg-amber-50 text-amber-900'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="text-2xl mb-1">👨‍💼</div>
-                  <div className="font-medium">Manager</div>
-                </button>
+        {/* Card */}
+        <div className="card space-y-5">
+          {!isSupabaseConfigured && (
+            <div className="alert alert-warning text-xs">
+              <span className="shrink-0">⚠️</span>
+              <div>
+                <p className="font-medium">Supabase not configured</p>
+                <p className="mt-0.5 text-amber-500/80">
+                  Add <code className="bg-amber-500/20 px-1 rounded">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
+                  <code className="bg-amber-500/20 px-1 rounded">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to{' '}
+                  <code className="bg-amber-500/20 px-1 rounded">.env.local</code> then run the schema.
+                </p>
               </div>
             </div>
+          )}
 
-            <div>
-              <label htmlFor="pin" className="block text-sm font-medium text-slate-700 mb-2">
-                Enter PIN
-              </label>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="form-group">
+              <label htmlFor="email" className="form-label">Email</label>
               <input
-                id="pin"
-                type="password"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                className="input text-center text-2xl tracking-widest"
-                placeholder="••••"
-                maxLength={4}
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="input"
+                placeholder="owner@example.com"
                 required
+                autoComplete="email"
               />
-              {error && (
-                <p className="mt-2 text-sm text-red-600">{error}</p>
-              )}
             </div>
 
-            <button type="submit" className="btn btn-primary w-full">
-              Login
+            <div className="form-group">
+              <label htmlFor="password" className="form-label">Password</label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input"
+                placeholder="••••••••"
+                required
+                autoComplete="current-password"
+              />
+            </div>
+
+            {error && (
+              <div className="alert alert-error text-xs">
+                <span>✕</span>
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting || !isSupabaseConfigured}
+              className="btn btn-primary w-full justify-center"
+            >
+              {submitting ? (
+                <>
+                  <span className="spinner w-4 h-4" />
+                  Signing in…
+                </>
+              ) : (
+                'Sign In'
+              )}
             </button>
           </form>
-
-          <div className="mt-6 pt-6 border-t border-slate-200">
-            <p className="text-xs text-slate-500 text-center">
-              Demo PINs: Employee = 1234 | Manager = 5678
-            </p>
-          </div>
         </div>
+
+        <p className="text-center text-xs text-gray-600 mt-6">
+          Create user accounts in your Supabase dashboard then add their profile to{' '}
+          <code className="bg-gray-800 px-1 rounded">user_profiles</code> with the correct role.
+        </p>
       </div>
     </div>
   );

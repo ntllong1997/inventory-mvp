@@ -1,270 +1,140 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useAuth } from '@/lib/auth';
-import { supabase, Ingredient, DailyCount } from '@/lib/supabase';
-import { createAuditLog } from '@/lib/audit';
-import Navigation from '@/components/Navigation';
-import { useRouter } from 'next/navigation';
+export const dynamic = 'force-dynamic';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Plus, CheckCircle2, Clock, XCircle, ClipboardList } from 'lucide-react';
+import { AppShell } from '@/components/AppShell';
+import { supabase } from '@/lib/supabase';
+import { formatDateTime } from '@/lib/utils';
+import type { InventoryCount } from '@/lib/types';
+
+const statusIcon: Record<string, React.ReactNode> = {
+  in_progress: <Clock className="w-4 h-4 text-amber-400" />,
+  completed: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
+  cancelled: <XCircle className="w-4 h-4 text-gray-500" />,
+};
+
+const statusBadge: Record<string, string> = {
+  in_progress: 'badge-amber',
+  completed: 'badge-green',
+  cancelled: 'badge-gray',
+};
 
 export default function CountPage() {
-  const { mode, username } = useAuth();
-  const router = useRouter();
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
-  const [counts, setCounts] = useState<Record<string, string>>({});
-  const [existingCounts, setExistingCounts] = useState<Record<string, DailyCount>>({});
+  const [counts, setCounts] = useState<InventoryCount[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!mode) {
-      router.push('/');
-      return;
-    }
-    loadData();
-  }, [mode, date]);
-
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const [ingredientsRes, countsRes] = await Promise.all([
-        supabase
-          .from('ingredients')
-          .select('*')
-          .eq('active', true)
-          .order('name'),
-        supabase
-          .from('daily_counts')
-          .select('*')
-          .eq('date', date),
-      ]);
-
-      if (ingredientsRes.data) {
-        setIngredients(ingredientsRes.data);
-      }
-
-      if (countsRes.data) {
-        const existingMap: Record<string, DailyCount> = {};
-        const countMap: Record<string, string> = {};
-        countsRes.data.forEach((count) => {
-          existingMap[count.ingredient_id] = count;
-          countMap[count.ingredient_id] = String(count.count_on_hand);
-        });
-        setExistingCounts(existingMap);
-        setCounts(countMap);
-      }
-    } catch (error) {
-      console.error('Error loading data:', error);
-      setMessage({ type: 'error', text: 'Failed to load data' });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCountChange = (ingredientId: string, value: string) => {
-    if (value === '' || /^\d*\.?\d*$/.test(value)) {
-      setCounts((prev) => ({ ...prev, [ingredientId]: value }));
-    }
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    setMessage(null);
-    
-    try {
-      let successCount = 0;
-      let errorCount = 0;
-
-      for (const ingredient of ingredients) {
-        const countValue = counts[ingredient.id];
-        if (countValue === undefined || countValue === '') continue;
-
-        const count = parseFloat(countValue);
-        if (isNaN(count) || count < 0) {
-          errorCount++;
-          continue;
-        }
-
-        const existing = existingCounts[ingredient.id];
-
-        if (existing) {
-          const { error } = await supabase
-            .from('daily_counts')
-            .update({ count_on_hand: count })
-            .eq('id', existing.id);
-
-          if (!error) {
-            await createAuditLog({
-              entityType: 'daily_count',
-              entityId: existing.id,
-              action: 'update',
-              field: 'count_on_hand',
-              oldValue: existing.count_on_hand,
-              newValue: count,
-              changedBy: username,
-            });
-            successCount++;
-          } else {
-            errorCount++;
-          }
-        } else {
-          const { data, error } = await supabase
-            .from('daily_counts')
-            .insert({
-              date,
-              ingredient_id: ingredient.id,
-              count_on_hand: count,
-              entered_by: username,
-            })
-            .select()
-            .single();
-
-          if (!error && data) {
-            await createAuditLog({
-              entityType: 'daily_count',
-              entityId: data.id,
-              action: 'create',
-              changedBy: username,
-            });
-            successCount++;
-          } else {
-            errorCount++;
-          }
-        }
-      }
-
-      if (errorCount === 0) {
-        setMessage({ type: 'success', text: `Saved ${successCount} counts successfully!` });
-        loadData();
-      } else {
-        setMessage({ 
-          type: 'error', 
-          text: `Saved ${successCount} counts, ${errorCount} failed` 
-        });
-      }
-    } catch (error) {
-      console.error('Error saving counts:', error);
-      setMessage({ type: 'error', text: 'Failed to save counts' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <>
-        <Navigation />
-        <div className="flex items-center justify-center h-screen">
-          <div className="text-slate-600">Loading...</div>
-        </div>
-      </>
-    );
-  }
+    supabase
+      .from('inventory_counts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .then(({ data }) => {
+        setCounts((data ?? []) as InventoryCount[]);
+        setLoading(false);
+      });
+  }, []);
 
   return (
-    <>
-      <Navigation />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-slate-900 mb-2">Daily Inventory Count</h1>
-          <p className="text-slate-600">Enter ending inventory for each ingredient</p>
+    <AppShell>
+      <div className="page-header flex items-start justify-between">
+        <div>
+          <h1 className="page-title">Inventory Counts</h1>
+          <p className="page-subtitle">Track and manage count sessions</p>
         </div>
-
-        <div className="card mb-6">
-          <div className="flex items-center gap-4">
-            <label htmlFor="date" className="text-sm font-medium text-slate-700">
-              Date:
-            </label>
-            <input
-              id="date"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="input max-w-xs"
-            />
-          </div>
-        </div>
-
-        {message && (
-          <div
-            className={`mb-6 p-4 rounded-lg ${
-              message.type === 'success'
-                ? 'bg-green-50 text-green-800 border border-green-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
-            }`}
-          >
-            {message.text}
-          </div>
-        )}
-
-        <div className="card">
-          <div className="table-container">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Ingredient</th>
-                  <th>Category</th>
-                  <th>Unit</th>
-                  <th className="text-right">Par Level</th>
-                  <th className="text-right">Count</th>
-                  <th className="text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ingredients.map((ingredient) => {
-                  const countValue = counts[ingredient.id];
-                  const count = countValue ? parseFloat(countValue) : null;
-                  const isUnderPar = count !== null && count < ingredient.par_level;
-
-                  return (
-                    <tr key={ingredient.id}>
-                      <td className="font-medium text-slate-900">{ingredient.name}</td>
-                      <td>{ingredient.category || '—'}</td>
-                      <td>{ingredient.unit}</td>
-                      <td className="text-right">{ingredient.par_level}</td>
-                      <td>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={countValue || ''}
-                          onChange={(e) => handleCountChange(ingredient.id, e.target.value)}
-                          className="input text-right"
-                          placeholder="0"
-                        />
-                      </td>
-                      <td className="text-center">
-                        {count !== null && (
-                          <span
-                            className={`inline-block px-2 py-1 text-xs font-medium rounded ${
-                              isUnderPar
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-green-100 text-green-700'
-                            }`}
-                          >
-                            {isUnderPar ? '⚠️ Under' : '✓ OK'}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mt-6 flex justify-end">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="btn btn-primary"
-            >
-              {saving ? 'Saving...' : 'Save Counts'}
-            </button>
-          </div>
-        </div>
+        <Link href="/count/new" className="btn btn-primary">
+          <Plus className="w-4 h-4" />
+          New Count
+        </Link>
       </div>
-    </>
+
+      {/* In-progress banner */}
+      {counts.filter((c) => c.status === 'in_progress').length > 0 && (
+        <div className="alert alert-warning mb-5">
+          <Clock className="w-4 h-4 shrink-0" />
+          <span>
+            You have {counts.filter((c) => c.status === 'in_progress').length} count session(s) in progress.{' '}
+            <Link href={`/count/${counts.find((c) => c.status === 'in_progress')?.id}`} className="underline font-medium">
+              Resume →
+            </Link>
+          </span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center py-20">
+          <div className="spinner w-8 h-8" />
+        </div>
+      ) : counts.length === 0 ? (
+        <div className="empty-state">
+          <p className="empty-icon">📋</p>
+          <p className="empty-title">No count sessions yet</p>
+          <p className="empty-text mb-4">Start your first inventory count</p>
+          <Link href="/count/new" className="btn btn-primary">
+            <Plus className="w-4 h-4" />
+            New Count
+          </Link>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Started</th>
+                <th>Completed</th>
+                <th>Counted By</th>
+                <th className="text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {counts.map((count) => (
+                <tr key={count.id}>
+                  <td>
+                    <div className="flex items-center gap-2">
+                      <ClipboardList className="w-4 h-4 text-gray-500 shrink-0" />
+                      <span className="font-mono text-xs text-gray-500">
+                        {count.id.slice(0, 8)}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`badge ${count.count_type === 'full' ? 'badge-blue' : 'badge-purple'}`}>
+                      {count.count_type === 'full' ? 'Full Count' : 'Daily Check'}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`badge ${statusBadge[count.status]}`}>
+                      <span className="flex items-center gap-1">
+                        {statusIcon[count.status]}
+                        {count.status.replace('_', ' ')}
+                      </span>
+                    </span>
+                  </td>
+                  <td className="text-gray-400 text-xs">{formatDateTime(count.started_at)}</td>
+                  <td className="text-gray-400 text-xs">
+                    {count.completed_at ? formatDateTime(count.completed_at) : '—'}
+                  </td>
+                  <td className="text-gray-400">{count.counted_by_name ?? '—'}</td>
+                  <td className="text-center">
+                    <Link
+                      href={`/count/${count.id}`}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      {count.status === 'in_progress' ? 'Resume' : 'View'}
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </AppShell>
   );
 }
